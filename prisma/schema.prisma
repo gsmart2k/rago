@@ -1,0 +1,419 @@
+// RAGO Phase 3 — production-ready relational schema behind the existing
+// luxury frontend. IDs for catalog entities (Brand/Collection/Category/
+// Product) intentionally match the slugs already used across the app so
+// swapping static imports for DB queries requires zero UI changes.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum StylePreference {
+  MINIMAL
+  CLASSIC
+  SPORT_LUXURY
+  VINTAGE
+  MODERN
+}
+
+enum StrapType {
+  LEATHER
+  STEEL
+  RUBBER
+  FABRIC
+}
+
+enum Movement {
+  AUTOMATIC
+  MANUAL
+  QUARTZ
+}
+
+enum VisualTone {
+  OBSIDIAN
+  CHAMPAGNE
+  GRAPHITE
+}
+
+enum OrderStatus {
+  PENDING
+  PAID
+  FULFILLED
+  CANCELLED
+  REFUNDED
+}
+
+enum UserRole {
+  SUPER_ADMIN
+  ADMIN
+  MANAGER
+  SUPPORT
+  CUSTOMER
+}
+
+enum ReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum ProductStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum ImportStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  ROLLED_BACK
+}
+
+model Brand {
+  id        String    @id
+  name      String
+  tagline   String
+  founded   Int
+  heritage  String
+  logoUrl   String?
+  active    Boolean   @default(true)
+  products  Product[]
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@map("brands")
+}
+
+model Collection {
+  id          String    @id
+  slug        String    @unique
+  name        String
+  description String
+  accent      String
+  featured    Boolean   @default(false)
+  products    Product[]
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@map("collections")
+}
+
+/// Catalog browsing/filter facet — mirrors the fixed Occasion vocabulary the
+/// deterministic recommendation engine uses (lib/recommendation-engine.ts),
+/// kept as a real table so categories are manageable without a code change.
+/// Supports one level of subcategories via parentId for admin organization.
+model Category {
+  id          String     @id
+  slug        String     @unique
+  name        String     @unique
+  icon        String?
+  description String?
+  featured    Boolean    @default(false)
+  parentId    String?
+  parent      Category?  @relation("CategoryChildren", fields: [parentId], references: [id], onDelete: SetNull)
+  children    Category[] @relation("CategoryChildren")
+  products    Product[]
+
+  @@map("categories")
+}
+
+model Product {
+  id              String            @id
+  slug            String            @unique
+  name            String
+  brandId         String
+  brand           Brand             @relation(fields: [brandId], references: [id])
+  collections     Collection[]
+  categories      Category[]
+  styleTags       StylePreference[]
+  metal           String
+  caseMaterial    String
+  caseSize        String
+  dialColor       String
+  strapType       StrapType
+  strapColor      String
+  movement        Movement
+  waterResistance String
+  personality     String[]
+
+  priceAmount     Int
+  currency        String @default("USD")
+  compareAtAmount Int?
+
+  sku           String  @unique
+  stockQuantity Int     @default(0)
+  inStock       Boolean @default(true)
+
+  accentColor String
+  bgTone      VisualTone
+
+  description   String
+  craftsmanship String
+  materials     String
+  perfectFor    String[]
+
+  rating      Float @default(0)
+  reviewCount Int   @default(0)
+
+  status     ProductStatus @default(PUBLISHED)
+  featured   Boolean       @default(false)
+  newArrival Boolean       @default(false)
+  bestSeller Boolean       @default(false)
+
+  seoTitle       String?
+  seoDescription String?
+
+  images        ProductImage[]
+  reviews       Review[]
+  cartItems     CartItem[]     @relation("CartItems")
+  wishlistItems WishlistItem[] @relation("WishlistItems")
+  orderItems    OrderItem[]    @relation("OrderItems")
+  inventoryLogs InventoryLog[]
+
+  relatedTo   Product[] @relation("RelatedProducts")
+  relatedFrom Product[] @relation("RelatedProducts")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("products")
+}
+
+model ProductImage {
+  id        String  @id @default(cuid())
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  url       String
+  alt       String?
+  position  Int     @default(0)
+
+  createdAt DateTime @default(now())
+
+  @@map("product_images")
+}
+
+model InventoryLog {
+  id               String  @id @default(cuid())
+  productId        String
+  product          Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  delta            Int
+  previousQuantity Int
+  newQuantity      Int
+  reason           String
+  adminId          String?
+  admin            User?   @relation(fields: [adminId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+
+  @@map("inventory_logs")
+}
+
+model Review {
+  id        String       @id @default(cuid())
+  productId String
+  product   Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+  author    String
+  rating    Int
+  title     String
+  body      String
+  verified  Boolean      @default(false)
+  status    ReviewStatus @default(APPROVED)
+  featured  Boolean      @default(false)
+
+  adminReply   String?
+  adminReplyAt DateTime?
+
+  createdAt DateTime @default(now())
+
+  @@map("reviews")
+}
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String    @unique
+  emailVerified DateTime?
+  image         String?
+  /// Null for accounts created via an OAuth provider (added later).
+  password      String?
+
+  role     UserRole @default(CUSTOMER)
+  disabled Boolean  @default(false)
+
+  accounts      Account[]
+  sessions      Session[]
+  cartItems     CartItem[]
+  wishlistItems WishlistItem[]
+  orders        Order[]
+  inventoryLogs InventoryLog[]
+  importJobs    ImportJob[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("users")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+model CartItem {
+  id            String  @id @default(cuid())
+  userId        String
+  user          User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productId     String
+  product       Product @relation("CartItems", fields: [productId], references: [id], onDelete: Cascade)
+  quantity      Int     @default(1)
+  savedForLater Boolean @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, productId])
+  @@map("cart_items")
+}
+
+model WishlistItem {
+  id        String  @id @default(cuid())
+  userId    String
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product @relation("WishlistItems", fields: [productId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([userId, productId])
+  @@map("wishlist_items")
+}
+
+model Order {
+  id          String      @id @default(cuid())
+  orderNumber String      @unique
+  userId      String?
+  user        User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  status      OrderStatus @default(PENDING)
+
+  subtotalAmount Int
+  currency       String @default("USD")
+
+  shippingName       String
+  shippingEmail      String
+  shippingAddress    String
+  shippingCity       String
+  shippingPostalCode String
+  shippingCountry    String
+  trackingNumber     String?
+
+  refundedAmount Int?
+  refundReason   String?
+  refundedAt     DateTime?
+
+  items OrderItem[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("orders")
+}
+
+model OrderItem {
+  id          String  @id @default(cuid())
+  orderId     String
+  order       Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId   String
+  product     Product @relation("OrderItems", fields: [productId], references: [id], onDelete: Restrict)
+  name        String
+  quantity    Int
+  priceAmount Int
+
+  @@map("order_items")
+}
+
+/// Singleton settings row (always id "default") backing the admin Settings
+/// pages — Store Information / Shipping / Tax / Email. Tax and email are
+/// placeholders (rates/templates only, no live tax or email provider wired
+/// up yet) per the Phase 4 spec.
+model StoreSettings {
+  id                String  @id @default("default")
+  storeName         String  @default("RAGO")
+  storeEmail        String  @default("concierge@rago.ai")
+  storePhone        String?
+  storeAddress      String?
+  currency          String  @default("USD")
+  flatShippingRate  Int     @default(0)
+  freeShippingOver  Int?
+  taxRatePercent    Float   @default(0)
+  supportEmail      String  @default("support@rago.ai")
+  aiRecommendations Boolean @default(true)
+
+  updatedAt DateTime @updatedAt
+
+  @@map("store_settings")
+}
+
+model ImportJob {
+  id       String       @id @default(cuid())
+  fileName String
+  format   String
+  status   ImportStatus @default(PENDING)
+
+  totalRows   Int @default(0)
+  successRows Int @default(0)
+  errorRows   Int @default(0)
+
+  /// JSON array of { row, message } — kept as text to avoid a JSON column
+  /// dependency on the Postgres version in use.
+  errors String?
+
+  /// Product ids created by this job, used to roll the import back.
+  createdProductIds String[]
+
+  createdById String?
+  createdBy   User?   @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+
+  @@map("import_jobs")
+}
